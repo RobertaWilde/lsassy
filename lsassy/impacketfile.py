@@ -3,6 +3,7 @@ import time
 from impacket.smb3structs import *
 
 from lsassy.logger import lsassy_logger
+from lsassy.retry import ErrorType, Failure, classify_error
 
 
 class ImpacketFile:
@@ -30,6 +31,9 @@ class ImpacketFile:
         self._endOfFile = None
 
         self._opened = False
+        self.last_failure = None
+        self.last_exception = None
+        self.last_status_code = None
 
         self._buffer_min_size = 1024 * 8
         self._buffer_data = {"offset": 0, "size": 0, "buffer": ""}
@@ -44,10 +48,18 @@ class ImpacketFile:
     def _open_share(self):
         try:
             self._tid = self._session.smb_session.connectTree(self._share_name)
-        except Exception:
+        except Exception as e:
             lsassy_logger.warning(
                 "ConnectTree error with '{}'".format(self._share_name), exc_info=True
             )
+            self.last_exception = e
+            self.last_failure = Failure.from_exception(
+                "dump_open",
+                e,
+                reason="ConnectTree error with '{}': {}".format(self._share_name, e),
+                default=ErrorType.NON_RETRYABLE,
+            )
+            self.last_status_code = self.last_failure.status_code
             return None
         return self
 
@@ -150,11 +162,22 @@ class ImpacketFile:
         :param timeout: Timeout if file access hangs
         :return: instance of this class
         """
+        self.last_failure = None
+        self.last_exception = None
+        self.last_status_code = None
+
         path = path.replace("\\", "/")
         try:
             self._share_name, self._fpath = share, path + "/" + file
-        except Exception:
+        except Exception as e:
             lsassy_logger.warning("Parsing error with '{}'".format(path), exc_info=True)
+            self.last_exception = e
+            self.last_failure = Failure.from_exception(
+                "dump_open",
+                e,
+                reason="unable to parse remote dump path: {}".format(e),
+                default=ErrorType.NON_RETRYABLE,
+            )
             return None
 
         if self._open_share() is None:
@@ -168,7 +191,24 @@ class ImpacketFile:
                 )
                 lsassy_logger.info("{} handle acquired".format(self._fpath))
                 break
-            except Exception:
+            except Exception as e:
+                self.last_exception = e
+                error_type = classify_error(e, default=ErrorType.RETRYABLE)
+                self.last_failure = Failure.from_exception(
+                    "dump_open",
+                    e,
+                    reason="unable to open remote file {}: {}".format(self._fpath, e),
+                    default=error_type,
+                )
+                self.last_status_code = self.last_failure.status_code
+                if error_type == ErrorType.NON_RETRYABLE:
+                    lsassy_logger.error(
+                        "Unable to open remote file {} (not retryable)".format(
+                            self._fpath
+                        ),
+                        exc_info=True,
+                    )
+                    return None
                 if time.time() - t > timeout:
                     lsassy_logger.warning(
                         "Unable to open remote file {}".format(self._fpath),
@@ -180,9 +220,29 @@ class ImpacketFile:
                 )
                 time.sleep(0.5)
 
-        self._fileInfo = self._session.smb_session.queryInfo(self._tid, self._fid)
-        self._endOfFile = self._fileInfo.fields["EndOfFile"]
+        try:
+            self._fileInfo = self._session.smb_session.queryInfo(self._tid, self._fid)
+            self._endOfFile = self._fileInfo.fields["EndOfFile"]
+        except Exception as e:
+            self.last_exception = e
+            self.last_failure = Failure.from_exception(
+                "dump_open",
+                e,
+                reason="unable to query remote file {}: {}".format(self._fpath, e),
+                default=ErrorType.RETRYABLE,
+            )
+            self.last_status_code = self.last_failure.status_code
+            lsassy_logger.warning(
+                "Unable to query remote file {}".format(self._fpath), exc_info=True
+            )
+            try:
+                self._session.smb_session.closeFile(self._tid, self._fid)
+                self._session.smb_session.disconnectTree(self._tid)
+            except Exception:
+                pass
+            return None
         self._opened = True
+        self.last_failure = None
         return self
 
     def read(self, size):

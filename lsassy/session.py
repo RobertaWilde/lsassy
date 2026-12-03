@@ -1,6 +1,7 @@
 from impacket.smbconnection import SMBConnection
 
 from lsassy.logger import lsassy_logger
+from lsassy.retry import ErrorType, Failure
 
 
 class Session:
@@ -10,6 +11,7 @@ class Session:
 
     def __init__(self, smb_session=None):
         self.smb_session = smb_session
+        self.last_failure = None
         self.address = ""
         self.target_ip = ""
         self.port = 445
@@ -53,12 +55,20 @@ class Session:
         :param kerberos: Use kerberos
         :return: SMB Session
         """
+        self.last_failure = None
+
         try:
             self.smb_session = SMBConnection(
                 address, target_ip, None, sess_port=port, timeout=timeout
             )
-        except Exception:
+        except Exception as e:
             lsassy_logger.warning("Network error", exc_info=True)
+            self.last_failure = Failure.from_exception(
+                "connect",
+                e,
+                reason="network error while opening SMB connection: {}".format(e),
+                default=ErrorType.RETRYABLE,
+            )
             self.smb_session = None
             return None
         lsassy_logger.debug(f"smb_session: {self.smb_session}")
@@ -79,21 +89,37 @@ class Session:
                 )
             else:
                 lsassy_logger.error("Connection error", exc_info=True)
+            self.last_failure = Failure.from_exception(
+                "authentication",
+                e,
+                reason="authentication failed: {}".format(e),
+                default=ErrorType.NON_RETRYABLE,
+            )
             self.smb_session = None
             return None
 
         try:
             lsassy_logger.debug("Connecting to C$")
             self.smb_session.connectTree("C$")
-        except Exception:
+        except Exception as e:
             if username:
                 lsassy_logger.error(
                     "User '{}' can not access admin shares on {}".format(
                         username, address
                     )
                 )
+                reason = "user '{}' can not access admin shares on {}".format(
+                    username, address
+                )
             else:
                 lsassy_logger.error("Can not access admin shares on {}".format(address))
+                reason = "can not access admin shares on {}".format(address)
+            self.last_failure = Failure.from_exception(
+                "admin_share",
+                e,
+                reason="{}: {}".format(reason, e),
+                default=ErrorType.NON_RETRYABLE,
+            )
             self.smb_session = None
             return None
 
@@ -109,6 +135,7 @@ class Session:
         self.dc_ip = dc_ip
         self.kerberos = kerberos
         self.timeout = timeout
+        self.last_failure = None
 
         lsassy_logger.info("Authentication successful")
         return True

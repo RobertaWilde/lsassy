@@ -3,6 +3,7 @@ import pkgutil
 
 from lsassy import dumpmethod, exec
 from lsassy.logger import lsassy_logger
+from lsassy.retry import ErrorType, Failure
 
 
 class Dumper:
@@ -17,6 +18,7 @@ class Dumper:
         self._session = session
         self._timeout = timeout
         self._time_between_commands = time_between_commands
+        self.last_failure = None
 
     def load(self, dump_module):
         """
@@ -24,16 +26,28 @@ class Dumper:
         :param dump_module: class name of dump module in dumpmethod package
         :return: instance of dump module
         """
+        self.last_failure = None
         try:
             return importlib.import_module(
                 "lsassy.dumpmethod.{}".format(dump_module.lower()), "DumpMethod"
             ).DumpMethod(self._session, self._timeout, self._time_between_commands)
         except ModuleNotFoundError:
             lsassy_logger.warning("Dump module '{}' doesn't exist".format(dump_module))
+            self.last_failure = Failure(
+                stage="load_module",
+                reason="dump module '{}' doesn't exist".format(dump_module),
+                error_type=ErrorType.NON_RETRYABLE,
+            )
             return None
-        except Exception:
+        except Exception as e:
             lsassy_logger.warning(
                 "Unknown error while loading '{}'".format(dump_module), exc_info=True
+            )
+            self.last_failure = Failure.from_exception(
+                "load_module",
+                e,
+                reason="unable to load dump module '{}': {}".format(dump_module, e),
+                default=ErrorType.NON_RETRYABLE,
             )
             return None
 

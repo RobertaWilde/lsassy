@@ -7,6 +7,7 @@ import time
 
 from lsassy.impacketfile import ImpacketFile
 from lsassy.logger import lsassy_logger
+from lsassy.retry import ErrorType, Failure
 
 
 class CustomBuffer:
@@ -173,6 +174,25 @@ class IDumpMethod:
         self._executor_copied = False
         self._timeout = timeout
         self._time_between_commands = time_between_commands
+        self.last_failure = None
+
+    def _fail(
+        self,
+        stage,
+        reason,
+        error_type=ErrorType.NON_RETRYABLE,
+        exception=None,
+    ):
+        """Record and return a structured failure for this dump method."""
+        if exception is not None:
+            self.last_failure = Failure.from_exception(
+                stage, exception, reason=reason, default=error_type
+            )
+        else:
+            self.last_failure = Failure(
+                stage=stage, reason=reason, error_type=error_type
+            )
+        return None
 
     def get_exec_method(self, exec_method, no_powershell=False):
         try:
@@ -316,6 +336,7 @@ class IDumpMethod:
         exec_methods=None,
         **kwargs,
     ):
+        self.last_failure = None
         lsassy_logger.info(f"Dumping via {self.__module__}")
         if exec_methods is not None:
             self.exec_methods = exec_methods
@@ -376,12 +397,21 @@ class IDumpMethod:
             lsassy_logger.debug(
                 "Powershell allowed: {}".format("No" if no_powershell else "Yes")
             )
-            return None
+            return self._fail(
+                "dump_constraints",
+                "current dump constraints cannot be fulfilled "
+                "(no compatible execution method)",
+                ErrorType.NON_RETRYABLE,
+            )
 
         if self.prepare(kwargs) is None:
             lsassy_logger.error("Module prerequisites could not be processed")
             self.clean()
-            return None
+            return self._fail(
+                "prepare",
+                "module prerequisites could not be processed",
+                ErrorType.NON_RETRYABLE,
+            )
 
         try:
             commands = self.get_commands()
@@ -389,7 +419,13 @@ class IDumpMethod:
             lsassy_logger.warning(
                 f"Module '{self.__module__}' hasn't implemented all required methods"
             )
-            return None
+            return self._fail(
+                "get_commands",
+                "module '{}' hasn't implemented all required methods".format(
+                    self.__module__
+                ),
+                ErrorType.NON_RETRYABLE,
+            )
 
         if (
             not isinstance(commands, dict)
@@ -399,7 +435,13 @@ class IDumpMethod:
             lsassy_logger.warning(
                 "Return value of {} was not expected. Expecting {'cmd':'...', 'pwsh':'...'}"
             )
-            return None
+            return self._fail(
+                "get_commands",
+                "module '{}' returned an invalid command structure".format(
+                    self.__module__
+                ),
+                ErrorType.NON_RETRYABLE,
+            )
 
         for e, exec_method in valid_exec_methods.items():
             lsassy_logger.info(f"Trying {e} method")
@@ -419,28 +461,60 @@ class IDumpMethod:
                     res = exec_method.exec(exec_command)
                     self.executor_clean()
                 self.clean()
-            except Exception:
+            except Exception as e:
                 lsassy_logger.error(
                     f"Execution method {exec_method.__module__} has failed",
                     exc_info=True,
                 )
+                self.last_failure = Failure.from_exception(
+                    "execution",
+                    e,
+                    reason="execution method {} failed: {}".format(
+                        exec_method.__module__, e
+                    ),
+                    default=ErrorType.RETRYABLE,
+                )
+                if self.last_failure.error_type == ErrorType.NON_RETRYABLE:
+                    self.clean()
+                    return None
                 continue
             if not res:
                 lsassy_logger.error(f"Failed to dump lsass using {e}")
+                self.last_failure = Failure(
+                    stage="execution",
+                    reason="failed to dump lsass using execution method '{}'".format(e),
+                    error_type=ErrorType.RETRYABLE,
+                )
                 continue
             self._file_handle = self._file.open(
                 self.dump_share, self.dump_path, self.dump_name, timeout=self._timeout
             )
             if self._file_handle is None:
                 lsassy_logger.error(f"Failed to dump lsass using {e}")
+                self.last_failure = Failure(
+                    stage="dump_open",
+                    reason="unable to open remote dump file {}{}".format(
+                        self.dump_share, self.dump_path + self.dump_name
+                    ),
+                    error_type=ErrorType.RETRYABLE,
+                    exception=getattr(self._file, "last_exception", None),
+                    status_code=getattr(self._file, "last_status_code", None),
+                )
                 continue
             lsassy_logger.info(
                 f"Lsass dumped in C:{self.dump_path}{self.dump_name} ({self._file_handle.size()} Bytes)"
             )
+            self.last_failure = None
             return self._file_handle
 
         lsassy_logger.error("All execution methods have failed")
         self.clean()
+        if self.last_failure is None:
+            self.last_failure = Failure(
+                stage="execution",
+                reason="all execution methods have failed",
+                error_type=ErrorType.RETRYABLE,
+            )
         return None
 
     def failsafe(self, timeout=3):

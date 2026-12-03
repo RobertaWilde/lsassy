@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid66747",
+  "B": "/home/dev/feedback/uid66747",
+  "sha": "a3d0c23e8da8164c19b36c35346fba411bca068b",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "Hackndo",
+    "repo": "lsassy",
+    "sha": "a3d0c23e8da8164c19b36c35346fba411bca068b"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "lsassy",
+    "cloneUrl": "https://github.com/RobertaWilde/lsassy.git"
+  },
+  "at": "2026-12-03T21:53:27.746Z"
+}

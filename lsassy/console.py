@@ -169,12 +169,81 @@ def main():
     group_out.add_argument(
         "--masterkeys", action="store_true", help="Display valid masterkeys"
     )
+    group_out.add_argument(
+        "--summary",
+        choices=["text", "json", "none"],
+        default="text",
+        help="End-of-run partial success summary on stderr (Default: text)",
+    )
+    group_out.add_argument(
+        "--no-summary",
+        action="store_true",
+        help="Do not display the end-of-run result summary",
+    )
+    group_out.add_argument(
+        "--summary-file",
+        action="store",
+        help="Write the end-of-run result summary as JSON to this file",
+    )
 
     parser.add_argument(
         "-v", action="count", default=0, help="Verbosity level (-v or -vv)"
     )
     parser.add_argument(
         "--threads", default=10, type=int, action="store", help="Threads number"
+    )
+    parser.add_argument(
+        "--max-concurrency",
+        "--concurrency",
+        "--dump-concurrency",
+        dest="max_concurrency",
+        default=None,
+        type=int,
+        action="store",
+        help="Maximum simultaneous lsass dump attempts (Default: min(threads, 10))",
+    )
+    parser.add_argument(
+        "--retries",
+        "--max-retries",
+        "--retry-count",
+        dest="retries",
+        default=2,
+        type=int,
+        action="store",
+        help="Retries for retryable errors (Default: 2, max attempts = retries + 1)",
+    )
+    parser.add_argument(
+        "--retry-delay",
+        default=1.0,
+        type=float,
+        action="store",
+        help="Initial retry delay in seconds (Default: 1.0)",
+    )
+    parser.add_argument(
+        "--retry-backoff",
+        default=2.0,
+        type=float,
+        action="store",
+        help="Exponential retry backoff factor (Default: 2.0)",
+    )
+    parser.add_argument(
+        "--retry-max-delay",
+        default=30.0,
+        type=float,
+        action="store",
+        help="Maximum retry delay in seconds (Default: 30.0)",
+    )
+    parser.add_argument(
+        "--retry-jitter",
+        default=0.2,
+        type=float,
+        action="store",
+        help="Retry delay jitter ratio 0-1 (Default: 0.2)",
+    )
+    parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Disable retries (same as --retries 0)",
     )
     parser.add_argument(
         "-q",

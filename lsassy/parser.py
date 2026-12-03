@@ -4,6 +4,7 @@ from pypykatz.pypykatz import pypykatz
 
 from lsassy.credential import Credential
 from lsassy.logger import lsassy_logger
+from lsassy.retry import ErrorType, Failure
 
 
 class Parser:
@@ -14,6 +15,7 @@ class Parser:
     def __init__(self, target, dumpfile):
         self._target = target
         self._dumpfile = dumpfile
+        self.last_failure = None
 
     def parse(self):
         """
@@ -23,13 +25,20 @@ class Parser:
         credentials = []
         tickets = []
         masterkeys = []
+        self.last_failure = None
         try:
             pypy_parse = pypykatz.parse_minidump_external(
                 self._dumpfile, chunksize=60 * 1024
             )
-        except Exception:
+        except Exception as e:
             lsassy_logger.error(
                 "An error occurred while parsing lsass dump", exc_info=True
+            )
+            self.last_failure = Failure.from_exception(
+                "parse",
+                e,
+                reason="an error occurred while parsing lsass dump: {}".format(e),
+                default=ErrorType.RETRYABLE,
             )
             return None
 

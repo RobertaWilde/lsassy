@@ -357,6 +357,43 @@ You can decide how many thread you want to use \[1-256\] using `--threads` param
 lsassy [-d domain] -u pixis -p P4ssw0rd targets --threads 32
 ```
 
+#### Concurrency control, retries and partial results
+
+Remote hosts can time out when too many lsass dumps are started at once. The
+number of simultaneous dump attempts is bounded independently from the worker
+thread count:
+
+```
+lsassy [-d domain] -u pixis -p P4ssw0rd targets --threads 64 --max-concurrency 8
+```
+
+`--max-concurrency` defaults to `min(threads, 10)`. Transient failures
+(timeouts, connection resets, a dump that is not ready yet) are retried with
+exponential backoff and jitter:
+
+```
+lsassy [-d domain] -u pixis -p P4ssw0rd targets --retries 3 --retry-delay 1 --retry-backoff 2
+```
+
+Terminal failures such as invalid credentials, denied admin-share access,
+unsupported dump modules or incompatible options are never retried and are
+reported immediately with their stage and reason. Retries can be disabled with
+`--no-retry`.
+
+At the end of the run, lsassy prints a partial-success summary to stderr, so
+`json`/`grep` output on stdout stays machine-readable:
+
+```
+Summary: 7/10 targets succeeded (70.0%), 3 failed, 5 retried, 1 partial
+Failure reasons:
+  2 x non_retryable stage=authentication (max 1 attempt(s)): STATUS_LOGON_FAILURE
+  1 x retryable stage=transport (max 4 attempt(s)): connection timed out
+```
+
+Use `--summary json` for a JSON summary, `--no-summary` to disable it, or
+`--summary-file results.json` to save the aggregate result (including per-target
+attempts, retry counts, error type and reason).
+
 
 ## Add dump method
 
